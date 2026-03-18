@@ -1,0 +1,675 @@
+openapi: 3.0.3
+info:
+  title: Payments API
+  version: 1.4.0
+  description: |
+    The Payments API provides a complete set of primitives for accepting payments,
+    managing customers, and issuing refunds. All requests use HTTPS and return
+    JSON responses.
+
+    ## Idempotency
+
+    `POST` requests accept an `Idempotency-Key` header. Supply a unique key (e.g., a UUID)
+    to safely retry requests without creating duplicate charges.
+
+    ## Pagination
+
+    List endpoints return `data` arrays with a `has_more` boolean. Use the `starting_after`
+    parameter with the last object ID to page forward.
+  contact:
+    name: API Support
+    email: support@payments.example.com
+    url: https://docs.payments.example.com
+  license:
+    name: MIT
+    url: https://opensource.org/licenses/MIT
+
+servers:
+  - url: https://api.payments.example.com/v1
+    description: Production
+  - url: https://sandbox.api.payments.example.com/v1
+    description: Sandbox (test mode)
+
+security:
+  - BearerAuth: []
+  - ApiKeyAuth: []
+
+tags:
+  - name: Charges
+    description: Create and retrieve payment charges
+  - name: Customers
+    description: Manage customer records and stored payment methods
+  - name: Refunds
+    description: Issue refunds against captured charges
+  - name: Balance
+    description: Query account balance
+
+paths:
+  /charges:
+    post:
+      tags: [Charges]
+      summary: Create a charge
+      description: |
+        Creates a new charge against a payment source (token or stored payment method).
+        The charge is captured immediately unless `capture` is set to `false`.
+      operationId: createCharge
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateChargeRequest'
+            example:
+              amount: 2000
+              currency: usd
+              source: tok_visa
+              description: "Order #1042 — jane.doe@example.com"
+              metadata:
+                order_id: "1042"
+      responses:
+        '201':
+          description: Charge created successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Charge'
+              example:
+                id: ch_3OqXkY2eZvKYlo2C0XYz1234
+                object: charge
+                amount: 2000
+                currency: usd
+                status: succeeded
+                captured: true
+                description: "Order #1042 — jane.doe@example.com"
+                source: tok_visa
+                customer: null
+                failure_code: null
+                failure_message: null
+                metadata:
+                  order_id: "1042"
+                created: 1710000000
+                livemode: false
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '402':
+          $ref: '#/components/responses/CardDeclined'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /charges/{id}:
+    get:
+      tags: [Charges]
+      summary: Retrieve a charge
+      description: Returns a Charge object for a previously created charge.
+      operationId: getCharge
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: The charge ID (prefixed with `ch_`)
+          schema:
+            type: string
+            example: ch_3OqXkY2eZvKYlo2C0XYz1234
+      responses:
+        '200':
+          description: Charge retrieved
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Charge'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /customers:
+    post:
+      tags: [Customers]
+      summary: Create a customer
+      description: |
+        Creates a Customer object. Customers allow you to reuse payment sources
+        and attach subscriptions.
+      operationId: createCustomer
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateCustomerRequest'
+            example:
+              email: jane.doe@example.com
+              name: Jane Doe
+              phone: "+14155552671"
+              metadata:
+                internal_id: "usr_8821"
+      responses:
+        '201':
+          description: Customer created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Customer'
+              example:
+                id: cus_NffrFeUfNV2Hib
+                object: customer
+                email: jane.doe@example.com
+                name: Jane Doe
+                phone: "+14155552671"
+                default_source: null
+                metadata:
+                  internal_id: "usr_8821"
+                created: 1710000100
+                livemode: false
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /customers/{id}:
+    get:
+      tags: [Customers]
+      summary: Retrieve a customer
+      description: Returns a Customer object for the given ID.
+      operationId: getCustomer
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: The customer ID (prefixed with `cus_`)
+          schema:
+            type: string
+            example: cus_NffrFeUfNV2Hib
+      responses:
+        '200':
+          description: Customer retrieved
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Customer'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /refunds:
+    post:
+      tags: [Refunds]
+      summary: Create a refund
+      description: |
+        Refunds a charge that was previously created. Refunds can be full or partial.
+        Once issued, a refund cannot be reversed.
+      operationId: createRefund
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateRefundRequest'
+            example:
+              charge: ch_3OqXkY2eZvKYlo2C0XYz1234
+              amount: 1000
+              reason: customer_request
+      responses:
+        '201':
+          description: Refund created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Refund'
+              example:
+                id: re_3OqXkY2eZvKYlo2C1a2b3c4d
+                object: refund
+                amount: 1000
+                currency: usd
+                charge: ch_3OqXkY2eZvKYlo2C0XYz1234
+                status: succeeded
+                reason: customer_request
+                metadata: {}
+                created: 1710000200
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /balance:
+    get:
+      tags: [Balance]
+      summary: Retrieve balance
+      description: |
+        Returns the current account balance, split into available funds
+        (immediately payable) and pending funds (awaiting settlement).
+      operationId: getBalance
+      responses:
+        '200':
+          description: Balance retrieved
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Balance'
+              example:
+                object: balance
+                livemode: false
+                available:
+                  - amount: 75430
+                    currency: usd
+                pending:
+                  - amount: 12540
+                    currency: usd
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+components:
+  securitySchemes:
+    BearerAuth:
+      type: http
+      scheme: bearer
+      description: |
+        Authenticate using your secret API key as a Bearer token.
+        Test keys are prefixed with `sk_test_`; live keys with `sk_live_`.
+    ApiKeyAuth:
+      type: apiKey
+      in: header
+      name: X-API-Key
+      description: Alternative header-based authentication.
+
+  parameters:
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: false
+      description: |
+        A unique key to safely retry the request. Requests with the same key
+        return the original response without re-executing side effects.
+      schema:
+        type: string
+        example: 550e8400-e29b-41d4-a716-446655440000
+
+  schemas:
+    CreateChargeRequest:
+      type: object
+      required: [amount, currency, source]
+      properties:
+        amount:
+          type: integer
+          description: Amount to charge in the smallest currency unit (e.g., cents for USD).
+          example: 2000
+        currency:
+          type: string
+          description: Three-letter ISO 4217 currency code, lowercase.
+          example: usd
+        source:
+          type: string
+          description: Payment source token or customer's default source.
+          example: tok_visa
+        customer:
+          type: string
+          description: Customer ID to associate with this charge.
+          example: cus_NffrFeUfNV2Hib
+        description:
+          type: string
+          description: Arbitrary text describing the charge.
+          example: "Order #1042"
+        capture:
+          type: boolean
+          description: If false, the charge is authorized but not captured.
+          default: true
+        metadata:
+          type: object
+          additionalProperties:
+            type: string
+          description: Key-value pairs for storing additional structured data.
+          example:
+            order_id: "1042"
+
+    Charge:
+      type: object
+      properties:
+        id:
+          type: string
+          description: Unique identifier for the charge.
+          example: ch_3OqXkY2eZvKYlo2C0XYz1234
+        object:
+          type: string
+          enum: [charge]
+          example: charge
+        amount:
+          type: integer
+          description: Amount charged in smallest currency unit.
+          example: 2000
+        currency:
+          type: string
+          example: usd
+        status:
+          type: string
+          enum: [succeeded, pending, failed]
+          description: The outcome of the charge attempt.
+          example: succeeded
+        captured:
+          type: boolean
+          description: Whether the charge was captured.
+          example: true
+        description:
+          type: string
+          nullable: true
+          example: "Order #1042"
+        source:
+          type: string
+          example: tok_visa
+        customer:
+          type: string
+          nullable: true
+          description: Customer ID if attached.
+          example: null
+        failure_code:
+          type: string
+          nullable: true
+          description: Error code if the charge failed.
+          example: null
+        failure_message:
+          type: string
+          nullable: true
+          description: Human-readable failure description.
+          example: null
+        metadata:
+          type: object
+          additionalProperties:
+            type: string
+          example:
+            order_id: "1042"
+        created:
+          type: integer
+          description: Unix timestamp of creation.
+          example: 1710000000
+        livemode:
+          type: boolean
+          description: true if this is a live-mode object.
+          example: false
+
+    CreateCustomerRequest:
+      type: object
+      properties:
+        email:
+          type: string
+          format: email
+          description: Customer's email address.
+          example: jane.doe@example.com
+        name:
+          type: string
+          description: Customer's full name.
+          example: Jane Doe
+        phone:
+          type: string
+          description: Customer's phone number in E.164 format.
+          example: "+14155552671"
+        description:
+          type: string
+          description: Internal description for this customer.
+          example: "Enterprise plan subscriber"
+        metadata:
+          type: object
+          additionalProperties:
+            type: string
+          example:
+            internal_id: "usr_8821"
+
+    Customer:
+      type: object
+      properties:
+        id:
+          type: string
+          description: Unique identifier prefixed with `cus_`.
+          example: cus_NffrFeUfNV2Hib
+        object:
+          type: string
+          enum: [customer]
+          example: customer
+        email:
+          type: string
+          format: email
+          example: jane.doe@example.com
+        name:
+          type: string
+          nullable: true
+          example: Jane Doe
+        phone:
+          type: string
+          nullable: true
+          example: "+14155552671"
+        description:
+          type: string
+          nullable: true
+          example: "Enterprise plan subscriber"
+        default_source:
+          type: string
+          nullable: true
+          description: ID of the default payment source.
+          example: null
+        metadata:
+          type: object
+          additionalProperties:
+            type: string
+          example:
+            internal_id: "usr_8821"
+        created:
+          type: integer
+          description: Unix timestamp of creation.
+          example: 1710000100
+        livemode:
+          type: boolean
+          example: false
+
+    CreateRefundRequest:
+      type: object
+      required: [charge]
+      properties:
+        charge:
+          type: string
+          description: ID of the charge to refund.
+          example: ch_3OqXkY2eZvKYlo2C0XYz1234
+        amount:
+          type: integer
+          description: Amount to refund in smallest currency unit. Defaults to full charge amount.
+          example: 1000
+        reason:
+          type: string
+          enum: [duplicate, fraudulent, customer_request]
+          description: Reason for the refund.
+          example: customer_request
+        metadata:
+          type: object
+          additionalProperties:
+            type: string
+          example: {}
+
+    Refund:
+      type: object
+      properties:
+        id:
+          type: string
+          description: Unique identifier prefixed with `re_`.
+          example: re_3OqXkY2eZvKYlo2C1a2b3c4d
+        object:
+          type: string
+          enum: [refund]
+          example: refund
+        amount:
+          type: integer
+          description: Amount refunded in smallest currency unit.
+          example: 1000
+        currency:
+          type: string
+          example: usd
+        charge:
+          type: string
+          description: ID of the charge that was refunded.
+          example: ch_3OqXkY2eZvKYlo2C0XYz1234
+        status:
+          type: string
+          enum: [pending, succeeded, failed, cancelled]
+          example: succeeded
+        reason:
+          type: string
+          nullable: true
+          enum: [duplicate, fraudulent, customer_request]
+          example: customer_request
+        metadata:
+          type: object
+          additionalProperties:
+            type: string
+          example: {}
+        created:
+          type: integer
+          description: Unix timestamp of creation.
+          example: 1710000200
+
+    BalanceFund:
+      type: object
+      properties:
+        amount:
+          type: integer
+          description: Balance amount in smallest currency unit.
+          example: 75430
+        currency:
+          type: string
+          example: usd
+
+    Balance:
+      type: object
+      properties:
+        object:
+          type: string
+          enum: [balance]
+          example: balance
+        livemode:
+          type: boolean
+          example: false
+        available:
+          type: array
+          items:
+            $ref: '#/components/schemas/BalanceFund'
+          description: Funds immediately available for payout.
+        pending:
+          type: array
+          items:
+            $ref: '#/components/schemas/BalanceFund'
+          description: Funds not yet available, awaiting settlement.
+
+    Error:
+      type: object
+      properties:
+        error:
+          type: object
+          properties:
+            type:
+              type: string
+              description: High-level error category.
+              enum: [api_error, card_error, invalid_request_error, authentication_error, rate_limit_error]
+              example: card_error
+            code:
+              type: string
+              description: Short machine-readable error code.
+              example: card_declined
+            message:
+              type: string
+              description: Human-readable description of the error.
+              example: "Your card was declined."
+            param:
+              type: string
+              nullable: true
+              description: The parameter the error relates to, if applicable.
+              example: null
+            charge:
+              type: string
+              nullable: true
+              description: ID of the failed charge, if applicable.
+              example: ch_3OqXkY2eZvKYlo2C0XYz1234
+            doc_url:
+              type: string
+              description: URL to the relevant error documentation.
+              example: https://docs.payments.example.com/errors/card_declined
+
+  responses:
+    BadRequest:
+      description: Invalid request parameters
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          example:
+            error:
+              type: invalid_request_error
+              code: missing_required_param
+              message: "Missing required parameter: amount"
+              param: amount
+              charge: null
+              doc_url: https://docs.payments.example.com/errors/missing_required_param
+
+    CardDeclined:
+      description: Card was declined
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          example:
+            error:
+              type: card_error
+              code: card_declined
+              message: "Your card was declined."
+              param: null
+              charge: ch_3OqXkY2eZvKYlo2C0XYz1234
+              doc_url: https://docs.payments.example.com/errors/card_declined
+
+    Unauthorized:
+      description: Authentication failed
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          example:
+            error:
+              type: authentication_error
+              code: invalid_api_key
+              message: "No such API key."
+              param: null
+              charge: null
+              doc_url: https://docs.payments.example.com/errors/invalid_api_key
+
+    NotFound:
+      description: Resource not found
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          example:
+            error:
+              type: invalid_request_error
+              code: resource_missing
+              message: "No such charge: ch_invalid"
+              param: id
+              charge: null
+              doc_url: https://docs.payments.example.com/errors/resource_missing
+
+    InternalError:
+      description: Unexpected server error
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          example:
+            error:
+              type: api_error
+              code: api_error
+              message: "An unexpected error occurred. We've been notified."
+              param: null
+              charge: null
+              doc_url: https://docs.payments.example.com/errors/api_error

@@ -1,0 +1,598 @@
+openapi: 3.0.3
+info:
+  title: Messaging API
+  version: 2.1.0
+  description: |
+    The Messaging API enables sending and receiving SMS and MMS messages globally.
+    All requests use HTTPS. Credentials use HTTP Basic Auth with your Account SID
+    and Auth Token.
+
+    ## Rate Limits
+
+    Default: 100 messages/second per account. Contact support for higher limits.
+
+    ## Webhooks
+
+    Configure webhooks to receive delivery status updates and inbound messages.
+    See [Webhooks documentation](docs/webhooks.md) for payload structure and
+    signature verification.
+  contact:
+    name: Messaging API Support
+    email: support@messaging.example.com
+    url: https://docs.messaging.example.com
+  license:
+    name: MIT
+    url: https://opensource.org/licenses/MIT
+
+servers:
+  - url: https://api.messaging.example.com/v2
+    description: Production
+  - url: https://sandbox.messaging.example.com/v2
+    description: Sandbox
+
+security:
+  - BasicAuth: []
+
+tags:
+  - name: Messages
+    description: Send and manage messages
+  - name: Webhooks
+    description: Configure webhook endpoints
+
+paths:
+  /messages:
+    post:
+      tags: [Messages]
+      summary: Send a message
+      description: |
+        Sends an SMS or MMS message to a recipient. For MMS, include one or more
+        `media_url` values. Messages enter the `queued` state and are dispatched
+        asynchronously.
+      operationId: sendMessage
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SendMessageRequest'
+            example:
+              to: "+14155552671"
+              from: "+18005550100"
+              body: "Your verification code is 482910. Valid for 10 minutes."
+      responses:
+        '201':
+          description: Message queued for delivery
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Message'
+              example:
+                sid: SM87105da94bff44b999e4e6eb90d8eb6a
+                account_sid: ACxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+                to: "+14155552671"
+                from: "+18005550100"
+                body: "Your verification code is 482910. Valid for 10 minutes."
+                status: queued
+                direction: outbound-api
+                num_segments: "1"
+                num_media: "0"
+                media: []
+                error_code: null
+                error_message: null
+                date_created: "2026-03-10T21:00:00Z"
+                date_updated: "2026-03-10T21:00:00Z"
+                date_sent: null
+                price: null
+                price_unit: USD
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+
+    get:
+      tags: [Messages]
+      summary: List messages
+      description: Returns a paginated list of messages. Results are sorted by date_created descending.
+      operationId: listMessages
+      parameters:
+        - name: to
+          in: query
+          description: Filter by recipient phone number (E.164).
+          schema:
+            type: string
+            example: "+14155552671"
+        - name: from
+          in: query
+          description: Filter by sender phone number (E.164).
+          schema:
+            type: string
+            example: "+18005550100"
+        - name: date_sent
+          in: query
+          description: Filter by exact date (YYYY-MM-DD).
+          schema:
+            type: string
+            format: date
+            example: "2026-03-10"
+        - name: date_sent_after
+          in: query
+          description: Return messages sent after this date (YYYY-MM-DD).
+          schema:
+            type: string
+            format: date
+        - name: date_sent_before
+          in: query
+          description: Return messages sent before this date (YYYY-MM-DD).
+          schema:
+            type: string
+            format: date
+        - name: page_size
+          in: query
+          description: Number of results per page (1–1000, default 50).
+          schema:
+            type: integer
+            default: 50
+            minimum: 1
+            maximum: 1000
+        - name: page_token
+          in: query
+          description: Opaque token from previous response for pagination.
+          schema:
+            type: string
+      responses:
+        '200':
+          description: List of messages
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MessageList'
+              example:
+                messages:
+                  - sid: SM87105da94bff44b999e4e6eb90d8eb6a
+                    to: "+14155552671"
+                    from: "+18005550100"
+                    body: "Your verification code is 482910."
+                    status: delivered
+                    date_created: "2026-03-10T21:00:00Z"
+                    date_sent: "2026-03-10T21:00:01Z"
+                page_size: 50
+                next_page_token: "eyJzaWQiOiJTTTg3IiwiZCI6Ii0xIn0="
+                has_more: true
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /messages/{sid}:
+    get:
+      tags: [Messages]
+      summary: Retrieve a message
+      description: Returns a single Message resource by its SID.
+      operationId: getMessage
+      parameters:
+        - name: sid
+          in: path
+          required: true
+          description: Message SID (prefixed with `SM`).
+          schema:
+            type: string
+            example: SM87105da94bff44b999e4e6eb90d8eb6a
+      responses:
+        '200':
+          description: Message retrieved
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Message'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+    delete:
+      tags: [Messages]
+      summary: Redact a message
+      description: |
+        Redacts the message body and any associated media. The message record is
+        retained (for delivery status and billing) but the content is permanently
+        removed. Used for compliance and PII removal.
+      operationId: redactMessage
+      parameters:
+        - name: sid
+          in: path
+          required: true
+          description: Message SID.
+          schema:
+            type: string
+            example: SM87105da94bff44b999e4e6eb90d8eb6a
+      responses:
+        '200':
+          description: Message redacted
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Message'
+              example:
+                sid: SM87105da94bff44b999e4e6eb90d8eb6a
+                body: ""
+                status: delivered
+                date_created: "2026-03-10T21:00:00Z"
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /messages/{sid}/feedback:
+    post:
+      tags: [Messages]
+      summary: Submit message feedback
+      description: |
+        Report whether a message was acted upon by the recipient. Used to improve
+        delivery scoring and filter fraudulent traffic.
+      operationId: submitFeedback
+      parameters:
+        - name: sid
+          in: path
+          required: true
+          description: Message SID.
+          schema:
+            type: string
+            example: SM87105da94bff44b999e4e6eb90d8eb6a
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [outcome]
+              properties:
+                outcome:
+                  type: string
+                  enum: [confirmed, unconfirmed]
+                  description: Whether the message action was completed.
+                  example: confirmed
+      responses:
+        '200':
+          description: Feedback recorded
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message_sid:
+                    type: string
+                    example: SM87105da94bff44b999e4e6eb90d8eb6a
+                  outcome:
+                    type: string
+                    example: confirmed
+                  date_created:
+                    type: string
+                    format: date-time
+                    example: "2026-03-10T21:05:00Z"
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /webhooks:
+    post:
+      tags: [Webhooks]
+      summary: Configure a webhook
+      description: |
+        Registers a webhook endpoint to receive delivery status updates or inbound
+        message notifications.
+      operationId: createWebhook
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateWebhookRequest'
+            example:
+              url: "https://your-app.example.com/webhooks/messaging"
+              events:
+                - message.delivered
+                - message.failed
+                - message.inbound
+              method: POST
+      responses:
+        '201':
+          description: Webhook registered
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Webhook'
+              example:
+                id: wh_01HXYZ4ABC789DEF012GHI
+                url: "https://your-app.example.com/webhooks/messaging"
+                events:
+                  - message.delivered
+                  - message.failed
+                  - message.inbound
+                method: POST
+                active: true
+                created: "2026-03-10T20:00:00Z"
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+components:
+  securitySchemes:
+    BasicAuth:
+      type: http
+      scheme: basic
+      description: |
+        HTTP Basic Auth using your Account SID as the username and your Auth Token
+        as the password. Both are available in the dashboard.
+
+  schemas:
+    SendMessageRequest:
+      type: object
+      required: [to, from, body]
+      properties:
+        to:
+          type: string
+          description: Recipient phone number in E.164 format.
+          example: "+14155552671"
+        from:
+          type: string
+          description: Sender phone number (must be a number in your account).
+          example: "+18005550100"
+        body:
+          type: string
+          description: Message text. Max 1,600 characters for SMS (auto-segmented).
+          example: "Hello! Your order has shipped."
+        media_url:
+          type: array
+          items:
+            type: string
+            format: uri
+          description: Publicly accessible media URLs for MMS. Max 10 items.
+          example: ["https://cdn.example.com/images/invoice.pdf"]
+        status_callback:
+          type: string
+          format: uri
+          description: Override the default status webhook URL for this message.
+          example: "https://your-app.example.com/callbacks/order-shipped"
+
+    Message:
+      type: object
+      properties:
+        sid:
+          type: string
+          description: Unique message identifier prefixed with `SM`.
+          example: SM87105da94bff44b999e4e6eb90d8eb6a
+        account_sid:
+          type: string
+          description: Account SID owning this message.
+          example: ACxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+        to:
+          type: string
+          description: Recipient phone number.
+          example: "+14155552671"
+        from:
+          type: string
+          description: Sender phone number.
+          example: "+18005550100"
+        body:
+          type: string
+          description: Message body. Empty string if redacted.
+          example: "Hello! Your order has shipped."
+        status:
+          type: string
+          enum: [queued, sending, sent, delivered, undelivered, failed, received, read]
+          description: Current message status.
+          example: delivered
+        direction:
+          type: string
+          enum: [inbound, outbound-api, outbound-reply]
+          description: Message direction.
+          example: outbound-api
+        num_segments:
+          type: string
+          description: Number of SMS segments.
+          example: "1"
+        num_media:
+          type: string
+          description: Number of media attachments.
+          example: "0"
+        media:
+          type: array
+          items:
+            $ref: '#/components/schemas/MediaAttachment'
+          description: Attached media resources.
+        error_code:
+          type: integer
+          nullable: true
+          description: Carrier error code if delivery failed.
+          example: null
+        error_message:
+          type: string
+          nullable: true
+          description: Human-readable error description.
+          example: null
+        date_created:
+          type: string
+          format: date-time
+          description: ISO 8601 creation timestamp.
+          example: "2026-03-10T21:00:00Z"
+        date_updated:
+          type: string
+          format: date-time
+          description: ISO 8601 last-updated timestamp.
+          example: "2026-03-10T21:00:02Z"
+        date_sent:
+          type: string
+          format: date-time
+          nullable: true
+          description: ISO 8601 timestamp when the message was dispatched.
+          example: "2026-03-10T21:00:01Z"
+        price:
+          type: string
+          nullable: true
+          description: Cost of the message (negative decimal string).
+          example: "-0.0075"
+        price_unit:
+          type: string
+          description: ISO 4217 currency for price.
+          example: USD
+
+    MessageList:
+      type: object
+      properties:
+        messages:
+          type: array
+          items:
+            $ref: '#/components/schemas/Message'
+        page_size:
+          type: integer
+          example: 50
+        next_page_token:
+          type: string
+          nullable: true
+          description: Token to pass as `page_token` to retrieve the next page.
+          example: "eyJzaWQiOiJTTTg3IiwiZCI6Ii0xIn0="
+        has_more:
+          type: boolean
+          example: true
+
+    MediaAttachment:
+      type: object
+      properties:
+        sid:
+          type: string
+          description: Media SID prefixed with `ME`.
+          example: ME4aae0c04b9814f0fb7a34e1fd0c3c68e
+        content_type:
+          type: string
+          description: MIME type of the attachment.
+          example: image/jpeg
+        url:
+          type: string
+          format: uri
+          description: URL to retrieve the media (authenticated).
+          example: "https://api.messaging.example.com/v2/media/ME4aae0c04b9814f0fb7a34e1fd0c3c68e"
+
+    CreateWebhookRequest:
+      type: object
+      required: [url, events]
+      properties:
+        url:
+          type: string
+          format: uri
+          description: HTTPS endpoint to receive webhook payloads.
+          example: "https://your-app.example.com/webhooks/messaging"
+        events:
+          type: array
+          items:
+            type: string
+            enum:
+              - message.queued
+              - message.sent
+              - message.delivered
+              - message.undelivered
+              - message.failed
+              - message.inbound
+          description: Event types to subscribe to.
+          example: ["message.delivered", "message.failed"]
+        method:
+          type: string
+          enum: [POST, GET]
+          default: POST
+          description: HTTP method for webhook delivery.
+          example: POST
+
+    Webhook:
+      type: object
+      properties:
+        id:
+          type: string
+          description: Unique webhook ID.
+          example: wh_01HXYZ4ABC789DEF012GHI
+        url:
+          type: string
+          format: uri
+          example: "https://your-app.example.com/webhooks/messaging"
+        events:
+          type: array
+          items:
+            type: string
+          example: ["message.delivered", "message.failed"]
+        method:
+          type: string
+          example: POST
+        active:
+          type: boolean
+          example: true
+        created:
+          type: string
+          format: date-time
+          example: "2026-03-10T20:00:00Z"
+
+    Error:
+      type: object
+      properties:
+        code:
+          type: integer
+          description: Numeric error code.
+          example: 21211
+        message:
+          type: string
+          description: Human-readable error message.
+          example: "The 'To' number +15005550001 is not a valid phone number."
+        more_info:
+          type: string
+          description: URL with more details.
+          example: "https://docs.messaging.example.com/errors/21211"
+        status:
+          type: integer
+          description: HTTP status code.
+          example: 400
+
+  responses:
+    BadRequest:
+      description: Invalid request parameters
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          example:
+            code: 21211
+            message: "The 'To' number is not a valid phone number."
+            more_info: "https://docs.messaging.example.com/errors/21211"
+            status: 400
+
+    Unauthorized:
+      description: Authentication failed
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          example:
+            code: 20003
+            message: "Authenticate with your account credentials."
+            more_info: "https://docs.messaging.example.com/errors/20003"
+            status: 401
+
+    NotFound:
+      description: Resource not found
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          example:
+            code: 20404
+            message: "The requested resource was not found."
+            more_info: "https://docs.messaging.example.com/errors/20404"
+            status: 404
+
+    RateLimited:
+      description: Too many requests
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          example:
+            code: 20429
+            message: "Too many requests. Please slow down."
+            more_info: "https://docs.messaging.example.com/errors/20429"
+            status: 429

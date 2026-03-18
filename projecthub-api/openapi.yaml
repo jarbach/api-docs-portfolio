@@ -1,0 +1,1048 @@
+openapi: 3.0.3
+info:
+  title: ProjectHub API
+  version: 3.0.0
+  description: |
+    The ProjectHub API provides RESTful access to your workspace's projects, tasks,
+    users, comments, attachments, and webhooks.
+
+    ## Authentication
+
+    Supports OAuth 2.0 (authorization code and client credentials flows) and
+    static API tokens. See [Authentication docs](docs/authentication.md).
+
+    ## Pagination
+
+    List endpoints use cursor-based pagination. Pass the `next_cursor` value from
+    a response as the `cursor` parameter in the next request.
+
+    ## Rate Limiting
+
+    Requests are limited per account tier. Limits are communicated via
+    `X-RateLimit-*` response headers.
+
+    ## Versioning
+
+    The API version is specified in the URL path (`/v3`). Breaking changes trigger
+    a new major version. Non-breaking additions (new fields, new endpoints) are
+    made within the existing version.
+  contact:
+    name: ProjectHub Developer Support
+    email: developers@projecthub.example.com
+    url: https://developers.projecthub.example.com
+  license:
+    name: MIT
+    url: https://opensource.org/licenses/MIT
+
+servers:
+  - url: https://api.projecthub.example.com/v3
+    description: Production
+  - url: https://sandbox.api.projecthub.example.com/v3
+    description: Sandbox
+
+security:
+  - BearerToken: []
+  - OAuth2:
+      - read:projects
+      - write:projects
+
+tags:
+  - name: Projects
+    description: Project management
+  - name: Tasks
+    description: Task management within projects
+  - name: Users
+    description: Workspace users and members
+  - name: Comments
+    description: Comments on tasks and projects
+  - name: Attachments
+    description: File attachments on tasks
+  - name: Webhooks
+    description: Event subscription management
+
+paths:
+  /projects:
+    get:
+      tags: [Projects]
+      summary: List projects
+      description: Returns a paginated list of projects in the workspace, sorted by last updated.
+      operationId: listProjects
+      parameters:
+        - $ref: '#/components/parameters/Cursor'
+        - $ref: '#/components/parameters/Limit'
+        - name: status
+          in: query
+          description: Filter by project status.
+          schema:
+            type: string
+            enum: [active, archived, all]
+            default: active
+        - name: owner_id
+          in: query
+          description: Filter by project owner user ID.
+          schema:
+            type: string
+            example: usr_01H8XVQZ3P5RFDGN7K4MWTYSE
+        - name: sort
+          in: query
+          description: Sort field and direction.
+          schema:
+            type: string
+            enum: [updated_at:desc, updated_at:asc, created_at:desc, name:asc]
+            default: updated_at:desc
+      responses:
+        '200':
+          description: Paginated list of projects
+          headers:
+            X-RateLimit-Limit:
+              $ref: '#/components/headers/X-RateLimit-Limit'
+            X-RateLimit-Remaining:
+              $ref: '#/components/headers/X-RateLimit-Remaining'
+            X-RateLimit-Reset:
+              $ref: '#/components/headers/X-RateLimit-Reset'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProjectList'
+              example:
+                data:
+                  - id: proj_01H8XVQZ3P5RFDGN7K4MWTYSE
+                    name: Q2 Platform Migration
+                    description: Migrate core services to Kubernetes
+                    status: active
+                    owner_id: usr_01H8XVQZ3P5RFDGN7K4MWTYSE
+                    member_count: 8
+                    task_count: 42
+                    created_at: "2026-01-15T09:00:00Z"
+                    updated_at: "2026-03-10T14:32:00Z"
+                pagination:
+                  next_cursor: "eyJpZCI6InByb2pfMDFIQUJDRCJ9"
+                  has_more: true
+                  total_count: 24
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+    post:
+      tags: [Projects]
+      summary: Create a project
+      operationId: createProject
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateProjectRequest'
+            example:
+              name: Q3 Mobile App Redesign
+              description: "Full redesign of iOS and Android apps based on user research"
+              owner_id: usr_01H8XVQZ3P5RFDGN7K4MWTYSE
+              color: "#6366f1"
+      responses:
+        '201':
+          description: Project created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Project'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+
+  /projects/{project_id}:
+    get:
+      tags: [Projects]
+      summary: Get a project
+      operationId: getProject
+      parameters:
+        - $ref: '#/components/parameters/ProjectId'
+      responses:
+        '200':
+          description: Project object
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Project'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+    patch:
+      tags: [Projects]
+      summary: Update a project
+      operationId: updateProject
+      parameters:
+        - $ref: '#/components/parameters/ProjectId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateProjectRequest'
+      responses:
+        '200':
+          description: Updated project
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Project'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+    delete:
+      tags: [Projects]
+      summary: Archive a project
+      description: Archives the project. Archived projects are read-only and excluded from default list results.
+      operationId: archiveProject
+      parameters:
+        - $ref: '#/components/parameters/ProjectId'
+      responses:
+        '204':
+          description: Project archived
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /projects/{project_id}/tasks:
+    get:
+      tags: [Tasks]
+      summary: List tasks in a project
+      operationId: listTasks
+      parameters:
+        - $ref: '#/components/parameters/ProjectId'
+        - $ref: '#/components/parameters/Cursor'
+        - $ref: '#/components/parameters/Limit'
+        - name: status
+          in: query
+          description: Filter by task status.
+          schema:
+            type: string
+            enum: [todo, in_progress, in_review, done, cancelled]
+        - name: assignee_id
+          in: query
+          description: Filter by assigned user.
+          schema:
+            type: string
+            example: usr_01H8XVQZ3P5RFDGN7K4MWTYSE
+        - name: sort
+          in: query
+          schema:
+            type: string
+            enum: [priority:desc, due_date:asc, created_at:desc, updated_at:desc]
+            default: priority:desc
+      responses:
+        '200':
+          description: Paginated task list
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TaskList'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+    post:
+      tags: [Tasks]
+      summary: Create a task
+      operationId: createTask
+      parameters:
+        - $ref: '#/components/parameters/ProjectId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateTaskRequest'
+            example:
+              title: Implement Kubernetes health checks
+              description: "Add liveness and readiness probes to all deployments"
+              assignee_id: usr_01H8XVQZ3P5RFDGN7K4MWTYSE
+              priority: high
+              due_date: "2026-04-01"
+              labels: ["infrastructure", "backend"]
+      responses:
+        '201':
+          description: Task created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Task'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /tasks/{task_id}:
+    get:
+      tags: [Tasks]
+      summary: Get a task
+      operationId: getTask
+      parameters:
+        - $ref: '#/components/parameters/TaskId'
+      responses:
+        '200':
+          description: Task object
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Task'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+    patch:
+      tags: [Tasks]
+      summary: Update a task
+      operationId: updateTask
+      parameters:
+        - $ref: '#/components/parameters/TaskId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateTaskRequest'
+      responses:
+        '200':
+          description: Updated task
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Task'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+    delete:
+      tags: [Tasks]
+      summary: Delete a task
+      operationId: deleteTask
+      parameters:
+        - $ref: '#/components/parameters/TaskId'
+      responses:
+        '204':
+          description: Task deleted
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /users:
+    get:
+      tags: [Users]
+      summary: List workspace users
+      operationId: listUsers
+      parameters:
+        - $ref: '#/components/parameters/Cursor'
+        - $ref: '#/components/parameters/Limit'
+        - name: role
+          in: query
+          description: Filter by workspace role.
+          schema:
+            type: string
+            enum: [admin, member, guest]
+        - name: q
+          in: query
+          description: Search by name or email (prefix match).
+          schema:
+            type: string
+            example: jane
+      responses:
+        '200':
+          description: Paginated user list
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UserList'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /users/{user_id}:
+    get:
+      tags: [Users]
+      summary: Get a user
+      operationId: getUser
+      parameters:
+        - $ref: '#/components/parameters/UserId'
+      responses:
+        '200':
+          description: User object
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/User'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /tasks/{task_id}/comments:
+    post:
+      tags: [Comments]
+      summary: Add a comment to a task
+      operationId: createComment
+      parameters:
+        - $ref: '#/components/parameters/TaskId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateCommentRequest'
+      responses:
+        '201':
+          description: Comment created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Comment'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /tasks/{task_id}/attachments:
+    post:
+      tags: [Attachments]
+      summary: Upload an attachment
+      description: |
+        Uploads a file attachment to a task. Use multipart/form-data. Max file size: 100 MB.
+      operationId: uploadAttachment
+      parameters:
+        - $ref: '#/components/parameters/TaskId'
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [file]
+              properties:
+                file:
+                  type: string
+                  format: binary
+                  description: File to upload.
+      responses:
+        '201':
+          description: Attachment created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Attachment'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /webhooks:
+    get:
+      tags: [Webhooks]
+      summary: List webhooks
+      operationId: listWebhooks
+      responses:
+        '200':
+          description: List of webhooks
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Webhook'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+    post:
+      tags: [Webhooks]
+      summary: Create a webhook
+      operationId: createWebhook
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateWebhookRequest'
+      responses:
+        '201':
+          description: Webhook created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Webhook'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+components:
+  securitySchemes:
+    BearerToken:
+      type: http
+      scheme: bearer
+      description: |
+        Static API token generated from your workspace settings.
+        Tokens are prefixed with `phub_live_sk_` (production) or `phub_test_sk_` (sandbox).
+    OAuth2:
+      type: oauth2
+      flows:
+        authorizationCode:
+          authorizationUrl: https://app.projecthub.example.com/oauth/authorize
+          tokenUrl: https://api.projecthub.example.com/v3/oauth/token
+          refreshUrl: https://api.projecthub.example.com/v3/oauth/token
+          scopes:
+            read:projects: Read projects and tasks
+            write:projects: Create and update projects and tasks
+            read:users: Read workspace user list
+            admin:workspace: Administrative workspace operations
+        clientCredentials:
+          tokenUrl: https://api.projecthub.example.com/v3/oauth/token
+          scopes:
+            read:projects: Read projects and tasks
+            write:projects: Create and update projects and tasks
+
+  parameters:
+    ProjectId:
+      name: project_id
+      in: path
+      required: true
+      description: Project ID prefixed with `proj_`.
+      schema:
+        type: string
+        example: proj_01H8XVQZ3P5RFDGN7K4MWTYSE
+
+    TaskId:
+      name: task_id
+      in: path
+      required: true
+      description: Task ID prefixed with `task_`.
+      schema:
+        type: string
+        example: task_01H9ABCD3P5RFDGN7K4MWTABC
+
+    UserId:
+      name: user_id
+      in: path
+      required: true
+      description: User ID prefixed with `usr_`.
+      schema:
+        type: string
+        example: usr_01H8XVQZ3P5RFDGN7K4MWTYSE
+
+    Cursor:
+      name: cursor
+      in: query
+      description: Pagination cursor from the previous page's `next_cursor` field.
+      schema:
+        type: string
+        example: "eyJpZCI6InByb2pfMDFIQUJDRCJ9"
+
+    Limit:
+      name: limit
+      in: query
+      description: Maximum number of results per page (1–100, default 25).
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 100
+        default: 25
+
+  headers:
+    X-RateLimit-Limit:
+      description: Maximum requests per minute for this tier.
+      schema:
+        type: integer
+        example: 1000
+    X-RateLimit-Remaining:
+      description: Requests remaining in the current window.
+      schema:
+        type: integer
+        example: 987
+    X-RateLimit-Reset:
+      description: Unix timestamp when the current window resets.
+      schema:
+        type: integer
+        example: 1710000060
+
+  schemas:
+    Project:
+      type: object
+      properties:
+        id:
+          type: string
+          description: Unique project identifier.
+          example: proj_01H8XVQZ3P5RFDGN7K4MWTYSE
+        name:
+          type: string
+          description: Project name (max 255 characters).
+          example: Q2 Platform Migration
+        description:
+          type: string
+          nullable: true
+          description: Longer project description (supports Markdown, max 10,000 chars).
+          example: Migrate core services to Kubernetes
+        status:
+          type: string
+          enum: [active, archived]
+          description: Current project status.
+          example: active
+        owner_id:
+          type: string
+          description: User ID of the project owner.
+          example: usr_01H8XVQZ3P5RFDGN7K4MWTYSE
+        color:
+          type: string
+          description: Hex color code for UI display.
+          example: "#6366f1"
+        member_count:
+          type: integer
+          description: Number of workspace members with access.
+          example: 8
+        task_count:
+          type: integer
+          description: Total non-archived tasks in the project.
+          example: 42
+        created_at:
+          type: string
+          format: date-time
+          example: "2026-01-15T09:00:00Z"
+        updated_at:
+          type: string
+          format: date-time
+          example: "2026-03-10T14:32:00Z"
+
+    CreateProjectRequest:
+      type: object
+      required: [name]
+      properties:
+        name:
+          type: string
+          description: Project name.
+          example: Q3 Mobile App Redesign
+        description:
+          type: string
+          description: Project description (Markdown supported).
+          example: Full redesign of iOS and Android apps
+        owner_id:
+          type: string
+          description: Defaults to the authenticated user.
+          example: usr_01H8XVQZ3P5RFDGN7K4MWTYSE
+        color:
+          type: string
+          description: Hex color code.
+          example: "#6366f1"
+
+    UpdateProjectRequest:
+      type: object
+      properties:
+        name:
+          type: string
+          example: Q3 Mobile App Redesign — Phase 2
+        description:
+          type: string
+          example: Updated description
+        status:
+          type: string
+          enum: [active, archived]
+        color:
+          type: string
+          example: "#10b981"
+
+    ProjectList:
+      type: object
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/Project'
+        pagination:
+          $ref: '#/components/schemas/Pagination'
+
+    Task:
+      type: object
+      properties:
+        id:
+          type: string
+          description: Unique task identifier.
+          example: task_01H9ABCD3P5RFDGN7K4MWTABC
+        project_id:
+          type: string
+          description: ID of the parent project.
+          example: proj_01H8XVQZ3P5RFDGN7K4MWTYSE
+        title:
+          type: string
+          description: Task title (max 500 characters).
+          example: Implement Kubernetes health checks
+        description:
+          type: string
+          nullable: true
+          description: Detailed task description (Markdown supported, max 50,000 chars).
+          example: Add liveness and readiness probes to all deployments
+        status:
+          type: string
+          enum: [todo, in_progress, in_review, done, cancelled]
+          description: Current task status.
+          example: in_progress
+        priority:
+          type: string
+          enum: [critical, high, medium, low, none]
+          description: Task priority.
+          example: high
+        assignee_id:
+          type: string
+          nullable: true
+          description: User ID of the assignee.
+          example: usr_01H8XVQZ3P5RFDGN7K4MWTYSE
+        due_date:
+          type: string
+          format: date
+          nullable: true
+          description: Task due date (YYYY-MM-DD).
+          example: "2026-04-01"
+        labels:
+          type: array
+          items:
+            type: string
+          description: Free-form labels for filtering.
+          example: ["infrastructure", "backend"]
+        attachment_count:
+          type: integer
+          description: Number of file attachments.
+          example: 3
+        comment_count:
+          type: integer
+          description: Number of comments.
+          example: 7
+        created_by:
+          type: string
+          description: User ID who created the task.
+          example: usr_01H8XVQZ3P5RFDGN7K4MWTYSE
+        created_at:
+          type: string
+          format: date-time
+          example: "2026-02-01T10:00:00Z"
+        updated_at:
+          type: string
+          format: date-time
+          example: "2026-03-10T15:00:00Z"
+
+    CreateTaskRequest:
+      type: object
+      required: [title]
+      properties:
+        title:
+          type: string
+          description: Task title.
+          example: Implement Kubernetes health checks
+        description:
+          type: string
+          example: Add liveness and readiness probes to all deployments
+        assignee_id:
+          type: string
+          example: usr_01H8XVQZ3P5RFDGN7K4MWTYSE
+        priority:
+          type: string
+          enum: [critical, high, medium, low, none]
+          default: none
+          example: high
+        due_date:
+          type: string
+          format: date
+          example: "2026-04-01"
+        labels:
+          type: array
+          items:
+            type: string
+          example: ["infrastructure", "backend"]
+
+    UpdateTaskRequest:
+      type: object
+      properties:
+        title:
+          type: string
+        description:
+          type: string
+        status:
+          type: string
+          enum: [todo, in_progress, in_review, done, cancelled]
+        priority:
+          type: string
+          enum: [critical, high, medium, low, none]
+        assignee_id:
+          type: string
+          nullable: true
+        due_date:
+          type: string
+          format: date
+          nullable: true
+        labels:
+          type: array
+          items:
+            type: string
+
+    TaskList:
+      type: object
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/Task'
+        pagination:
+          $ref: '#/components/schemas/Pagination'
+
+    User:
+      type: object
+      properties:
+        id:
+          type: string
+          description: Unique user identifier.
+          example: usr_01H8XVQZ3P5RFDGN7K4MWTYSE
+        name:
+          type: string
+          description: Display name.
+          example: Jane Doe
+        email:
+          type: string
+          format: email
+          description: Primary email address.
+          example: jane.doe@example.com
+        avatar_url:
+          type: string
+          format: uri
+          nullable: true
+          description: Profile picture URL.
+          example: "https://cdn.projecthub.example.com/avatars/usr_01H8XVQZ3P5RFDGN7K4MWTYSE.jpg"
+        role:
+          type: string
+          enum: [admin, member, guest]
+          description: Workspace role.
+          example: member
+        timezone:
+          type: string
+          description: IANA timezone name.
+          example: America/Los_Angeles
+        created_at:
+          type: string
+          format: date-time
+          example: "2025-09-01T08:00:00Z"
+
+    UserList:
+      type: object
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/User'
+        pagination:
+          $ref: '#/components/schemas/Pagination'
+
+    Comment:
+      type: object
+      properties:
+        id:
+          type: string
+          description: Unique comment identifier.
+          example: cmt_01HACDE3P5RFDGN7K4MWTXYZ
+        task_id:
+          type: string
+          example: task_01H9ABCD3P5RFDGN7K4MWTABC
+        author_id:
+          type: string
+          description: User ID of the comment author.
+          example: usr_01H8XVQZ3P5RFDGN7K4MWTYSE
+        body:
+          type: string
+          description: Comment text (Markdown supported, max 5,000 chars).
+          example: "Probes are implemented. Waiting for staging deploy to confirm."
+        created_at:
+          type: string
+          format: date-time
+          example: "2026-03-11T09:15:00Z"
+        updated_at:
+          type: string
+          format: date-time
+          example: "2026-03-11T09:15:00Z"
+
+    CreateCommentRequest:
+      type: object
+      required: [body]
+      properties:
+        body:
+          type: string
+          description: Comment text (Markdown supported).
+          example: Probes are implemented. Waiting for staging deploy to confirm.
+
+    Attachment:
+      type: object
+      properties:
+        id:
+          type: string
+          description: Unique attachment identifier.
+          example: att_01HXYZ1P5RFDGN7K4MWTABC
+        task_id:
+          type: string
+          example: task_01H9ABCD3P5RFDGN7K4MWTABC
+        filename:
+          type: string
+          description: Original filename.
+          example: architecture-diagram.png
+        content_type:
+          type: string
+          description: MIME type.
+          example: image/png
+        size_bytes:
+          type: integer
+          description: File size in bytes.
+          example: 204800
+        url:
+          type: string
+          format: uri
+          description: Download URL (authenticated, expires in 1 hour).
+          example: "https://cdn.projecthub.example.com/attachments/att_01HXYZ1P5RFDGN7K4MWTABC?token=eyJ..."
+        uploaded_by:
+          type: string
+          description: User ID of the uploader.
+          example: usr_01H8XVQZ3P5RFDGN7K4MWTYSE
+        created_at:
+          type: string
+          format: date-time
+          example: "2026-03-10T11:30:00Z"
+
+    Webhook:
+      type: object
+      properties:
+        id:
+          type: string
+          description: Unique webhook identifier.
+          example: whk_01HXZ4ABC789DEF012GHI
+        url:
+          type: string
+          format: uri
+          description: Target endpoint URL.
+          example: "https://your-app.example.com/webhooks/projecthub"
+        events:
+          type: array
+          items:
+            type: string
+          example: ["task.created", "task.status_changed", "project.archived"]
+        active:
+          type: boolean
+          example: true
+        secret:
+          type: string
+          description: HMAC signing secret (only returned on creation).
+          example: "whsec_4a8b2c1d9e3f7a6b..."
+        created_at:
+          type: string
+          format: date-time
+          example: "2026-01-20T12:00:00Z"
+
+    CreateWebhookRequest:
+      type: object
+      required: [url, events]
+      properties:
+        url:
+          type: string
+          format: uri
+          example: "https://your-app.example.com/webhooks/projecthub"
+        events:
+          type: array
+          items:
+            type: string
+          example: ["task.created", "task.status_changed"]
+
+    Pagination:
+      type: object
+      properties:
+        next_cursor:
+          type: string
+          nullable: true
+          description: Opaque cursor for the next page. Null if no more pages.
+          example: "eyJpZCI6InByb2pfMDFIQUJDRCJ9"
+        has_more:
+          type: boolean
+          description: Whether additional records exist.
+          example: true
+        total_count:
+          type: integer
+          description: Total number of matching records across all pages.
+          example: 24
+
+    Error:
+      type: object
+      properties:
+        error:
+          type: object
+          properties:
+            code:
+              type: string
+              description: Machine-readable error code.
+              example: resource_not_found
+            message:
+              type: string
+              description: Human-readable description.
+              example: "Project proj_invalid was not found."
+            details:
+              type: array
+              items:
+                type: object
+                properties:
+                  field:
+                    type: string
+                    example: name
+                  issue:
+                    type: string
+                    example: "must not be blank"
+              description: Field-level validation errors.
+            request_id:
+              type: string
+              description: Unique ID for this request; include in support tickets.
+              example: req_01HXYZ789ABC123
+
+  responses:
+    BadRequest:
+      description: Malformed request
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    Unauthorized:
+      description: Authentication required
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    NotFound:
+      description: Resource not found
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    ValidationError:
+      description: Validation failed
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    PayloadTooLarge:
+      description: File exceeds size limit
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
